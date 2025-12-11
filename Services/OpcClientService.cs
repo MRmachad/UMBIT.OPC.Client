@@ -1,6 +1,7 @@
 using Opc.Ua;
 using Opc.Ua.Client;
 using Opc.Ua.Configuration;
+using Opc.Ua.Client.ComplexTypes;
 using System.Security.Cryptography.X509Certificates;
 
 namespace UMBIT.OPC.Client.Services
@@ -128,6 +129,17 @@ namespace UMBIT.OPC.Client.Services
             }
 
             _session = await Session.Create(_config, endpoint, false, "UMBIT OPC Client", 60000, identity, null);
+
+            // Load Complex Type System to automatically decode ExtensionObjects
+            try
+            {
+                var complexTypeSystem = new ComplexTypeSystem(_session);
+                await complexTypeSystem.LoadAsync();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning($"Failed to load ComplexTypeSystem: {ex.Message}");
+            }
 
         }
 

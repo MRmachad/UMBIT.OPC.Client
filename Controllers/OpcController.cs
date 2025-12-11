@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using UMBIT.OPC.Client.Services;
 using Opc.Ua;
+using System.Text.Json.Nodes;
 
 namespace UMBIT.OPC.Client.Controllers
 {
@@ -101,7 +102,10 @@ namespace UMBIT.OPC.Client.Controllers
                         // Serialization for Arrays, ExtensionObjects, etc.
                         try
                         {
-                            valueStr = System.Text.Json.JsonSerializer.Serialize(val.Value, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+                            var opts = new System.Text.Json.JsonSerializerOptions { WriteIndented = true };
+                            var node = System.Text.Json.JsonSerializer.SerializeToNode(val.Value, opts);
+                            var cleaned = CleanJson(node);
+                            valueStr = cleaned?.ToJsonString(opts) ?? "null";
                         }
                         catch (Exception jsonEx)
                         {
@@ -122,6 +126,71 @@ namespace UMBIT.OPC.Client.Controllers
             {
                 return BadRequest(new { message = ex.Message });
             }
+        }
+
+        private System.Text.Json.Nodes.JsonNode? CleanJson(System.Text.Json.Nodes.JsonNode? node)
+        {
+            if (node is System.Text.Json.Nodes.JsonObject obj)
+            {
+                // If "Body" exists, promote it (unwrap)
+                if (obj.ContainsKey("Body"))
+                {
+                    var body = obj["Body"];
+                    obj.Remove("Body"); // Detach from parent to allow return
+                    // Recursively clean the body
+                    return CleanJson(body);
+                }
+
+                // Remove unwanted metadata keys
+                var keysToRemove = obj.Select(x => x.Key)
+                                      .Where(k => k.StartsWith("TypeId") ||
+                                                  k.StartsWith("Encoding") ||
+                                                  k.Equals("BinaryEncodingId") ||
+                                                  k.Equals("XmlEncodingId") ||
+                                                  k.Equals("StructureType") ||
+                                                  k.Equals("ServerIndex") ||
+                                                  k.Equals("NamespaceUri") ||
+                                                  k.Equals("IsNull") ||
+                                                  k.Equals("IsAbsolute") ||
+                                                  k.Equals("IdType") ||
+                                                  k.Equals("Identifier"))
+                                      .ToList();
+
+                foreach (var key in keysToRemove)
+                {
+                    obj.Remove(key);
+                }
+
+                // Recurse children
+                // Convert to list to avoid modification exception during iteration
+                foreach (var kvp in obj.ToList())
+                {
+                    var child = kvp.Value;
+                    var cleanedChild = CleanJson(child);
+
+                    // Replace if changed (though reference handling in JsonNodes is tricky, replacement ensures link)
+                    if (cleanedChild != child)
+                    {
+                        obj[kvp.Key] = cleanedChild;
+                    }
+                }
+
+                return obj;
+            }
+            else if (node is System.Text.Json.Nodes.JsonArray arr)
+            {
+                for (int i = 0; i < arr.Count; i++)
+                {
+                    var item = arr[i];
+                    var cleanedItem = CleanJson(item);
+                    if (cleanedItem != item)
+                    {
+                        arr[i] = cleanedItem;
+                    }
+                }
+                return arr;
+            }
+            return node;
         }
 
         [HttpPost]
