@@ -3,6 +3,7 @@ using Opc.Ua.Client;
 using Opc.Ua.Configuration;
 using Opc.Ua.Client.ComplexTypes;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.Json.Nodes;
 
 namespace UMBIT.OPC.Client.Services
 {
@@ -227,41 +228,145 @@ namespace UMBIT.OPC.Client.Services
             // Logic to handle Arrays and Complex Types
             if (currentValue != null && currentValue.Value != null)
             {
+                var typeInfo = currentValue.WrappedValue.TypeInfo;
                 Type targetType = currentValue.Value.GetType();
 
-                // If target is an Array
-                if (targetType.IsArray)
+                if (typeInfo != null)
                 {
-                    try
+                    // Handle Arrays
+                    if (typeInfo.ValueRank != ValueRanks.Scalar)
                     {
-                        // Use Newtonsoft or System.Text.Json to deserialize
-                        // Assuming JSON input for arrays: [1, 2, 3] or ["a", "b"]
-                        Type elementType = targetType.GetElementType()!;
-                        if (elementType != null)
+                        if (typeInfo.BuiltInType == BuiltInType.ExtensionObject)
                         {
-                            // Simple JSON parser for array (or use library if added)
-                            // Since we don't have Newtonsoft loaded in project explicitly yet, 
-                            // let's try System.Text.Json which is default in .NET 6
-                            val = System.Text.Json.JsonSerializer.Deserialize(value, targetType);
+                            // Special handling for Array of ExtensionObjects
+                            try
+                            {
+                                var currentArray = (ExtensionObject[])currentValue.Value;
+                                if (currentArray != null && currentArray.Length > 0 && currentArray[0].Body != null)
+                                {
+                                    // Assuming uniform array, use first element's body type
+                                    Type bodyType = currentArray[0].Body.GetType();
+                                    var jsonNode = JsonNode.Parse(value);
+
+                                    if (jsonNode is JsonArray jsonArray)
+                                    {
+                                        var newArray = new ExtensionObject[jsonArray.Count];
+
+                                        for (int i = 0; i < jsonArray.Count; i++)
+                                        {
+                                            var itemNode = jsonArray[i];
+                                            if (itemNode is JsonObject itemObj)
+                                            {
+                                                // Clean metadata
+                                                itemObj.Remove("TypeId");
+                                                itemObj.Remove("BinaryEncodingId");
+                                                itemObj.Remove("XmlEncodingId");
+                                                itemObj.Remove("Body");
+                                            }
+
+                                            var bodyObj = System.Text.Json.JsonSerializer.Deserialize(itemNode?.ToJsonString() ?? "{}", bodyType);
+                                            newArray[i] = new ExtensionObject(currentArray[0].TypeId, bodyObj);
+                                        }
+                                        val = newArray;
+                                    }
+                                    else
+                                    {
+                                        // Not a JSON Array?
+                                        val = System.Text.Json.JsonSerializer.Deserialize(value, targetType);
+                                    }
+                                }
+                                else
+                                {
+                                    // Fallback if empty or unknown structure
+                                    val = System.Text.Json.JsonSerializer.Deserialize(value, targetType);
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                throw new Exception($"Failed to parse ExtensionObject Array: {ex.Message}");
+                            }
+                        }
+                        else
+                        {
+                            try
+                            {
+                                // Standard Array
+                                // Arrays need JSON deserialization -> targetType should be the array type (e.g. Int32[])
+                                val = System.Text.Json.JsonSerializer.Deserialize(value, targetType);
+                            }
+                            catch (Exception ex)
+                            {
+                                throw new Exception($"Failed to parse array input: {ex.Message}");
+                            }
                         }
                     }
-                    catch (Exception ex)
+                    // Handle ExtensionObject (Scalar)
+                    else if (typeInfo.BuiltInType == BuiltInType.ExtensionObject)
                     {
-                        throw new Exception($"Failed to parse array input. Ensure valid JSON format: {ex.Message}");
+                        try
+                        {
+                            var currentExtObj = (ExtensionObject)currentValue.Value;
+                            if (currentExtObj != null && currentExtObj.Body != null)
+                            {
+                                // We expect the input JSON to be the Body properties (Simplified or matching Body structure)
+                                // We attempt to deserialize strictly into the Body's type.
+                                Type bodyType = currentExtObj.Body.GetType();
+
+                                // Pre-process JSON to remove OPC UA metadata fields that break deserialization (ExpandedNodeId)
+                                var jsonNode = JsonNode.Parse(value);
+                                if (jsonNode is JsonObject jsonObj)
+                                {
+                                    jsonObj.Remove("TypeId");
+                                    jsonObj.Remove("BinaryEncodingId");
+                                    jsonObj.Remove("XmlEncodingId");
+                                    jsonObj.Remove("Body");
+                                }
+
+                                var cleanedJson = jsonNode?.ToJsonString();
+                                var newBody = System.Text.Json.JsonSerializer.Deserialize(cleanedJson ?? value, bodyType);
+
+                                // Create new ExtensionObject with same TypeId but new Body
+                                val = new ExtensionObject(currentExtObj.TypeId, newBody);
+                            }
+                            else
+                            {
+                                // If current is null, we can't infer body structure easily without ComplexTypeSystem help
+                                // Fallback to previous attempt or throw
+                                val = System.Text.Json.JsonSerializer.Deserialize(value, typeof(ExtensionObject));
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            throw new Exception($"Failed to parse ExtensionObject Body: {ex.Message}");
+                        }
+                    }
+                    // Handle Primitives/Scalars
+                    else
+                    {
+                        try
+                        {
+                            if (targetType == typeof(Guid)) val = Guid.Parse(value);
+                            else if (targetType == typeof(string)) val = value;
+                            else val = Convert.ChangeType(value, targetType);
+                        }
+                        catch
+                        {
+                            // Last resort attempt with JSON (e.g. for specialized structs if any)
+                            try { val = System.Text.Json.JsonSerializer.Deserialize(value, targetType); }
+                            catch { throw; }
+                        }
                     }
                 }
                 else
                 {
-                    // Scalar handling
-                    try
+                    // Fallback to legacy C# reflection if TypeInfo is missing (rare)
+                    if (targetType.IsArray)
+                    {
+                        val = System.Text.Json.JsonSerializer.Deserialize(value, targetType);
+                    }
+                    else
                     {
                         val = Convert.ChangeType(value, targetType);
-                    }
-                    catch
-                    {
-                        // Fallback or specific handling (e.g. Guid, etc)
-                        if (targetType == typeof(Guid)) val = Guid.Parse(value);
-                        else throw;
                     }
                 }
             }
