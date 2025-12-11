@@ -6,6 +6,7 @@
     <div class="row bg-light p-3 border-bottom">
         <div class="col-md-12">
             <h5>Connection Settings</h5>
+
             <div class="row mb-3">
                 <label class="col-sm-2 col-form-label">Server URL:</label>
                 <div class="col-sm-10">
@@ -88,9 +89,21 @@
                     <tr>
                         <th>Value</th>
                         <td>
-                            <div class="input-group">
+                            <!-- Simple Value Input -->
+                            <div class="input-group" id="simpleValueContainer">
                                 <input type="text" id="txtValue" class="form-control" />
                                 <button id="btnWrite" class="btn btn-warning">Write</button>
+                            </div>
+
+                            <!-- Complex Value Button (Hidden by default) -->
+                            <div id="complexValueContainer" class="d-none">
+                                <div class="alert alert-info py-1 px-2 mb-2 d-inline-block">
+                                    <i class="bi bi-info-circle"></i> Complex Object Detected
+                                </div>
+                                <button id="btnOpenComplex" class="btn btn-secondary w-100">
+                                    View/Edit Object
+                                </button>
+                                <input type="hidden" id="hiddenComplexValue" />
                             </div>
                         </td>
                     </tr>
@@ -111,6 +124,35 @@
                         <td id="lblTimestamp"></td>
                     </tr>
                 </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal for Complex Value Editing -->
+    <div class="modal fade" id="complexValueModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Object Visualization</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div id="jsonCheckResult" class="border p-2 mb-2"
+                        style="max-height: 400px; overflow-y: auto; background: #f8f9fa;"></div>
+                    <textarea id="complexValueInput" class="form-control font-monospace" rows="10"
+                        style="display:none;"></textarea>
+                    <div class="d-flex justify-content-between mt-2">
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" id="chkShowRaw"
+                                onchange="$('#complexValueInput').toggle()">
+                            <label class="form-check-label" for="chkShowRaw">Show Raw JSON (Editable)</label>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+                    <button type="button" class="btn btn-warning" id="btnWriteComplex">Write Changes to Server</button>
+                </div>
             </div>
         </div>
     </div>
@@ -137,24 +179,22 @@
                 }
             });
 
+            // Connect
             $('#btnConnect').click(function () {
                 var formData = new FormData();
                 formData.append('Url', $('#serverUrl').val());
                 formData.append('AuthMode', $('input[name="authMode"]:checked').val());
 
-                // Append fields even if hidden, controller handles logic, or conditionally
-                if (!$('input[name="authMode"]:checked').val() === 'Username') {
-                    // 
+                if ($('input[name="authMode"]:checked').val() === 'Username') {
+                    formData.append('Username', $('#username').val());
+                    formData.append('Password', $('#password').val());
+                } else if ($('input[name="authMode"]:checked').val() === 'Certificate') {
+                    var certFiles = $('#certFile')[0].files;
+                    if (certFiles.length > 0) formData.append('CertificateFile', certFiles[0]);
+
+                    var keyFiles = $('#keyFile')[0].files;
+                    if (keyFiles.length > 0) formData.append('PrivateKeyFile', keyFiles[0]);
                 }
-
-                formData.append('Username', $('#username').val());
-                formData.append('Password', $('#password').val());
-
-                var certFiles = $('#certFile')[0].files;
-                if (certFiles.length > 0) formData.append('CertificateFile', certFiles[0]);
-
-                var keyFiles = $('#keyFile')[0].files;
-                if (keyFiles.length > 0) formData.append('PrivateKeyFile', keyFiles[0]);
 
                 var btn = $(this);
                 btn.prop('disabled', true).text('Connecting...');
@@ -177,6 +217,7 @@
                 });
             });
 
+            // Tree
             function initTree() {
                 $('#treeView').jstree('destroy');
                 $('#treeView').jstree({
@@ -200,35 +241,127 @@
                 });
             }
 
+            // Read
             function loadDetails(nodeId) {
                 $('#detailsPanel').removeClass('d-none');
                 $('#lblNodeId').text(nodeId);
 
+                // Reset UI
+                $('#simpleValueContainer').addClass('d-none');
+                $('#complexValueContainer').addClass('d-none');
+                $('#txtValue').val('');
+                $('#hiddenComplexValue').val('');
+
                 $.get('/Opc/Read?nodeId=' + encodeURIComponent(nodeId))
                     .done(function (data) {
-                        $('#txtValue').val(data.value);
                         $('#lblDataType').text(data.dataType);
                         $('#lblStatusCode').text(data.statusCode);
                         $('#lblTimestamp').text(data.sourceTimestamp);
+
+                        var isComplex = false;
+                        if (data.value && (data.value.trim().startsWith('[') || data.value.trim().startsWith('{'))) {
+                            isComplex = true;
+                        }
+                        // Override for known complex types
+                        if (data.dataType === 'ExtensionObject') isComplex = true;
+
+                        if (isComplex) {
+                            $('#complexValueContainer').removeClass('d-none');
+                            $('#hiddenComplexValue').val(data.value);
+                        } else {
+                            $('#simpleValueContainer').removeClass('d-none');
+                            $('#txtValue').val(data.value);
+                        }
                     })
                     .fail(function (xhr) {
                         console.error(xhr);
                     });
             }
 
+            // Simple Write
             $('#btnWrite').click(function () {
                 var nodeId = $('#lblNodeId').text();
                 var value = $('#txtValue').val();
+                writeNode(nodeId, value);
+            });
 
+            // Complex Write from Modal
+            $('#btnWriteComplex').click(function () {
+                var nodeId = $('#lblNodeId').text();
+                var value = $('#complexValueInput').val();
+
+                // Validate JSON
+                try {
+                    JSON.parse(value);
+                } catch (e) {
+                    if (!confirm("The JSON seems invalid. Use anyway?")) return;
+                }
+
+                // Close modal
+                var modalEl = document.getElementById('complexValueModal');
+                var modal = bootstrap.Modal.getInstance(modalEl);
+                modal.hide();
+
+                writeNode(nodeId, value);
+            });
+
+            function writeNode(nodeId, value) {
                 $.post('/Opc/Write', { nodeId: nodeId, value: value })
                     .done(function () {
                         alert('Write successful');
                         loadDetails(nodeId); // Refresh
                     })
                     .fail(function (xhr) {
-                        alert('Write failed: ' + xhr.responseJSON.message);
+                        alert('Write failed: ' + (xhr.responseJSON ? xhr.responseJSON.message : xhr.statusText));
                     });
+            }
+
+            // Complex Modal Trigger
+            $('#btnOpenComplex').click(function () {
+                var currentVal = $('#hiddenComplexValue').val();
+
+                // Populate Modal
+                $('#complexValueInput').val(currentVal);
+
+                try {
+                    var obj = JSON.parse(currentVal);
+                    // Render Tree
+                    $('#jsonCheckResult').html(renderJsonTree(obj));
+                    // Pretty print for edit
+                    $('#complexValueInput').val(JSON.stringify(obj, null, 4));
+                } catch (e) {
+                    $('#jsonCheckResult').html('<div class="alert alert-warning">Raw Data (Not Valid JSON)</div><pre>' + currentVal + '</pre>');
+                }
+
+                var modal = new bootstrap.Modal(document.getElementById('complexValueModal'));
+                modal.show();
             });
+
+            // Helper to render JSON as Collapsible Tree
+            function renderJsonTree(data) {
+                if (data === null) return '<span class="text-muted">null</span>';
+                if (typeof data !== 'object') return '<span class="text-primary">' + data + '</span>'; // Primitive
+
+                var html = '<ul class="list-unstyled ms-3">';
+
+                if (Array.isArray(data)) {
+                    data.forEach(function (item, index) {
+                        html += '<li>';
+                        html += '<span class="fw-bold text-secondary" style="cursor:pointer" onclick="$(this).next().toggle()">[' + index + '] <i class="bi bi-chevron-down"></i></span>';
+                        html += '<div>' + renderJsonTree(item) + '</div>';
+                        html += '</li>';
+                    });
+                } else {
+                    Object.keys(data).forEach(function (key) {
+                        html += '<li>';
+                        html += '<span class="fw-bold" style="cursor:pointer" onclick="$(this).next().toggle()">' + key + ': </span>';
+                        html += '<div style="display:inline-block">' + renderJsonTree(data[key]) + '</div>';
+                        html += '</li>';
+                    });
+                }
+                html += '</ul>';
+                return html;
+            }
         });
     </script>
 }

@@ -86,9 +86,33 @@ namespace UMBIT.OPC.Client.Controllers
             try
             {
                 var val = await _opcService.ReadValueAsync(nodeId);
+
+                string valueStr = "null";
+                if (val != null && val.Value != null)
+                {
+                    Type t = val.Value.GetType();
+                    // Check if simple type (Primitive, String, Date, Guid, Enum)
+                    if (t.IsPrimitive || t == typeof(string) || t == typeof(DateTime) || t == typeof(Guid) || t == typeof(decimal) || t.IsEnum)
+                    {
+                        valueStr = val.Value.ToString();
+                    }
+                    else
+                    {
+                        // Serialization for Arrays, ExtensionObjects, etc.
+                        try
+                        {
+                            valueStr = System.Text.Json.JsonSerializer.Serialize(val.Value, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+                        }
+                        catch (Exception jsonEx)
+                        {
+                            valueStr = $"Error serializing {t.Name}: {jsonEx.Message}";
+                        }
+                    }
+                }
+
                 return Ok(new
                 {
-                    value = val?.Value?.ToString() ?? "null",
+                    value = valueStr,
                     statusCode = val?.StatusCode.ToString() ?? "Bad",
                     sourceTimestamp = val?.SourceTimestamp,
                     dataType = val?.WrappedValue.TypeInfo?.BuiltInType.ToString() ?? "Unknown"

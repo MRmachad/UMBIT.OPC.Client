@@ -128,6 +128,7 @@ namespace UMBIT.OPC.Client.Services
             }
 
             _session = await Session.Create(_config, endpoint, false, "UMBIT OPC Client", 60000, identity, null);
+
         }
 
         public async Task<List<OpcNode>> BrowseAsync(string nodeId)
@@ -211,15 +212,45 @@ namespace UMBIT.OPC.Client.Services
             DataValue currentValue = await _session.ReadValueAsync(nId);
             object val = value;
 
+            // Logic to handle Arrays and Complex Types
             if (currentValue != null && currentValue.Value != null)
             {
                 Type targetType = currentValue.Value.GetType();
-                try
+
+                // If target is an Array
+                if (targetType.IsArray)
                 {
-                    val = Convert.ChangeType(value, targetType);
+                    try
+                    {
+                        // Use Newtonsoft or System.Text.Json to deserialize
+                        // Assuming JSON input for arrays: [1, 2, 3] or ["a", "b"]
+                        Type elementType = targetType.GetElementType()!;
+                        if (elementType != null)
+                        {
+                            // Simple JSON parser for array (or use library if added)
+                            // Since we don't have Newtonsoft loaded in project explicitly yet, 
+                            // let's try System.Text.Json which is default in .NET 6
+                            val = System.Text.Json.JsonSerializer.Deserialize(value, targetType);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        throw new Exception($"Failed to parse array input. Ensure valid JSON format: {ex.Message}");
+                    }
                 }
-                catch
+                else
                 {
+                    // Scalar handling
+                    try
+                    {
+                        val = Convert.ChangeType(value, targetType);
+                    }
+                    catch
+                    {
+                        // Fallback or specific handling (e.g. Guid, etc)
+                        if (targetType == typeof(Guid)) val = Guid.Parse(value);
+                        else throw;
+                    }
                 }
             }
 
