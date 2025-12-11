@@ -1,0 +1,234 @@
+﻿@{
+    ViewData["Title"] = "OPC UA Client";
+}
+
+<div class="container-fluid vh-100 d-flex flex-column">
+    <div class="row bg-light p-3 border-bottom">
+        <div class="col-md-12">
+            <h5>Connection Settings</h5>
+            <div class="row mb-3">
+                <label class="col-sm-2 col-form-label">Server URL:</label>
+                <div class="col-sm-10">
+                    <input type="text" id="serverUrl" class="form-control" value="opc.tcp://localhost:4840" />
+                </div>
+            </div>
+
+            <div class="card p-3 mb-3">
+                <h6>Authentication Settings</h6>
+
+                <!-- Anonymous -->
+                <div class="form-check mb-2">
+                    <input class="form-check-input" type="radio" name="authMode" id="authAnonymous" value="Anonymous"
+                        checked>
+                    <label class="form-check-label" for="authAnonymous">
+                        Anonymous
+                    </label>
+                </div>
+
+                <!-- Username -->
+                <div class="form-check mb-2">
+                    <input class="form-check-input" type="radio" name="authMode" id="authUser" value="Username">
+                    <label class="form-check-label" for="authUser">
+                        Username
+                    </label>
+                </div>
+                <div id="userFields" class="ms-4 mb-2 d-none">
+                    <div class="input-group mb-1">
+                        <span class="input-group-text w-25">Username</span>
+                        <input type="text" id="username" class="form-control" placeholder="admin">
+                    </div>
+                    <div class="input-group">
+                        <span class="input-group-text w-25">Password</span>
+                        <input type="password" id="password" class="form-control" placeholder="1234">
+                    </div>
+                </div>
+
+                <!-- Certificate -->
+                <div class="form-check mb-2">
+                    <input class="form-check-input" type="radio" name="authMode" id="authCert" value="Certificate">
+                    <label class="form-check-label" for="authCert">
+                        Certificate
+                    </label>
+                </div>
+                <div id="certFields" class="ms-4 mb-2 d-none">
+                    <div class="input-group mb-1">
+                        <span class="input-group-text w-25">Certificate</span>
+                        <input type="file" id="certFile" class="form-control">
+                    </div>
+                    <div class="input-group">
+                        <span class="input-group-text w-25">Private Key</span>
+                        <input type="file" id="keyFile" class="form-control">
+                    </div>
+                    <small class="text-muted">Supports PFX or PEM pair.</small>
+                </div>
+            </div>
+
+            <button id="btnConnect" class="btn btn-primary w-100">Connect</button>
+        </div>
+    </div>
+
+    <div class="row flex-grow-1" style="min-height:0;">
+        <!-- Browse Tree -->
+        <div class="col-md-4 border-end overflow-auto h-100 p-2">
+            <h5>Address Space</h5>
+            <div id="treeView">
+                <em class="text-muted">Not connected...</em>
+            </div>
+        </div>
+
+        <!-- Details / Properties -->
+        <div class="col-md-8 overflow-auto h-100 p-2">
+            <h5>Attributes</h5>
+            <div id="detailsPanel" class="d-none">
+                <table class="table table-bordered">
+                    <tr>
+                        <th style="width: 200px;">Node ID</th>
+                        <td id="lblNodeId"></td>
+                    </tr>
+                    <tr>
+                        <th>Value</th>
+                        <td>
+                            <div class="input-group">
+                                <input type="text" id="txtValue" class="form-control" />
+                                <button id="btnWrite" class="btn btn-warning">Write</button>
+                            </div>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th>Data Type</th>
+                        <td id="lblDataType"></td>
+                    </tr>
+                    <tr>
+                        <th>Access Level</th>
+                        <td id="lblAccessLevel">-</td>
+                    </tr>
+                    <tr>
+                        <th>Status Code</th>
+                        <td id="lblStatusCode"></td>
+                    </tr>
+                    <tr>
+                        <th>Source Timestamp</th>
+                        <td id="lblTimestamp"></td>
+                    </tr>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/jstree/3.3.12/themes/default/style.min.css" />
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jstree/3.3.12/jstree.min.js"></script>
+    <script>
+        $(document).ready(function () {
+
+            // Toggle Logic
+            $('input[name="authMode"]').change(function () {
+                var val = $(this).val();
+                if (val === 'Username') {
+                    $('#userFields').removeClass('d-none');
+                    $('#certFields').addClass('d-none');
+                } else if (val === 'Certificate') {
+                    $('#userFields').addClass('d-none');
+                    $('#certFields').removeClass('d-none');
+                } else {
+                    $('#userFields').addClass('d-none');
+                    $('#certFields').addClass('d-none');
+                }
+            });
+
+            $('#btnConnect').click(function () {
+                var formData = new FormData();
+                formData.append('Url', $('#serverUrl').val());
+                formData.append('AuthMode', $('input[name="authMode"]:checked').val());
+
+                // Append fields even if hidden, controller handles logic, or conditionally
+                if (!$('input[name="authMode"]:checked').val() === 'Username') {
+                    // 
+                }
+
+                formData.append('Username', $('#username').val());
+                formData.append('Password', $('#password').val());
+
+                var certFiles = $('#certFile')[0].files;
+                if (certFiles.length > 0) formData.append('CertificateFile', certFiles[0]);
+
+                var keyFiles = $('#keyFile')[0].files;
+                if (keyFiles.length > 0) formData.append('PrivateKeyFile', keyFiles[0]);
+
+                var btn = $(this);
+                btn.prop('disabled', true).text('Connecting...');
+
+                $.ajax({
+                    url: '/Opc/Connect',
+                    type: 'POST',
+                    data: formData,
+                    processData: false,
+                    contentType: false,
+                    success: function () {
+                        btn.text('Connected').removeClass('btn-primary').addClass('btn-success');
+                        initTree();
+                    },
+                    error: function (xhr) {
+                        alert('Connection failed: ' + (xhr.responseJSON ? xhr.responseJSON.message : xhr.statusText));
+                        console.error(xhr);
+                        btn.prop('disabled', false).text('Connect');
+                    }
+                });
+            });
+
+            function initTree() {
+                $('#treeView').jstree('destroy');
+                $('#treeView').jstree({
+                    'core': {
+                        'data': {
+                            'url': function (node) {
+                                var nodeId = node.id === '#' ? '' : node.id;
+                                return '/Opc/Browse?nodeId=' + encodeURIComponent(nodeId);
+                            },
+                            'data': function (node) {
+                                return { 'id': node.id };
+                            }
+                        }
+                    }
+                });
+
+                $('#treeView').on("changed.jstree", function (e, data) {
+                    if (data.selected.length) {
+                        loadDetails(data.selected[0]);
+                    }
+                });
+            }
+
+            function loadDetails(nodeId) {
+                $('#detailsPanel').removeClass('d-none');
+                $('#lblNodeId').text(nodeId);
+
+                $.get('/Opc/Read?nodeId=' + encodeURIComponent(nodeId))
+                    .done(function (data) {
+                        $('#txtValue').val(data.value);
+                        $('#lblDataType').text(data.dataType);
+                        $('#lblStatusCode').text(data.statusCode);
+                        $('#lblTimestamp').text(data.sourceTimestamp);
+                    })
+                    .fail(function (xhr) {
+                        console.error(xhr);
+                    });
+            }
+
+            $('#btnWrite').click(function () {
+                var nodeId = $('#lblNodeId').text();
+                var value = $('#txtValue').val();
+
+                $.post('/Opc/Write', { nodeId: nodeId, value: value })
+                    .done(function () {
+                        alert('Write successful');
+                        loadDetails(nodeId); // Refresh
+                    })
+                    .fail(function (xhr) {
+                        alert('Write failed: ' + xhr.responseJSON.message);
+                    });
+            });
+        });
+    </script>
+}
