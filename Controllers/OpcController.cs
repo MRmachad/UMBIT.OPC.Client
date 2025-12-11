@@ -93,7 +93,7 @@ namespace UMBIT.OPC.Client.Controllers
                 {
                     Type t = val.Value.GetType();
                     // Check if simple type (Primitive, String, Date, Guid, Enum)
-                    if (t.IsPrimitive || t == typeof(string) || t == typeof(DateTime) || t == typeof(Guid) || t == typeof(decimal) || t.IsEnum)
+                    if ((t.IsPrimitive || t == typeof(string) || t == typeof(DateTime) || t == typeof(Guid) || t == typeof(decimal) || t.IsEnum) && !t.IsArray)
                     {
                         valueStr = val.Value.ToString();
                     }
@@ -103,9 +103,18 @@ namespace UMBIT.OPC.Client.Controllers
                         try
                         {
                             var opts = new System.Text.Json.JsonSerializerOptions { WriteIndented = true };
-                            var node = System.Text.Json.JsonSerializer.SerializeToNode(val.Value, opts);
-                            var cleaned = CleanJson(node);
-                            valueStr = cleaned?.ToJsonString(opts) ?? "null";
+
+                            // Special handling for Byte[] to avoid Base64 string
+                            if (val.Value is byte[] byteArr)
+                            {
+                                valueStr = System.Text.Json.JsonSerializer.Serialize(byteArr.Select(b => (int)b).ToArray(), opts);
+                            }
+                            else
+                            {
+                                var node = System.Text.Json.JsonSerializer.SerializeToNode(val.Value, opts);
+                                var cleaned = CleanJson(node);
+                                valueStr = cleaned?.ToJsonString(opts) ?? "null";
+                            }
                         }
                         catch (Exception jsonEx)
                         {

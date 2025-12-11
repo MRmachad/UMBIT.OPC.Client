@@ -234,70 +234,69 @@ namespace UMBIT.OPC.Client.Services
                 if (typeInfo != null)
                 {
                     // Handle Arrays
+                    // Handle Arrays (Generic Approach for all types)
                     if (typeInfo.ValueRank != ValueRanks.Scalar)
                     {
-                        if (typeInfo.BuiltInType == BuiltInType.ExtensionObject)
+                        try
                         {
-                            // Special handling for Array of ExtensionObjects
-                            try
+                            var jsonNode = JsonNode.Parse(value);
+                            if (jsonNode is JsonArray jsonArray)
                             {
-                                var currentArray = (ExtensionObject[])currentValue.Value;
-                                if (currentArray != null && currentArray.Length > 0 && currentArray[0].Body != null)
+                                Type elementType = targetType.GetElementType() ?? typeof(object);
+                                Array newArray = Array.CreateInstance(elementType, jsonArray.Count);
+
+                                // Prepare for ExtensionObject array handling if needed
+                                ExtensionObject? templateExtObj = null;
+                                if (elementType == typeof(ExtensionObject) && currentValue.Value is Array currArr && currArr.Length > 0)
                                 {
-                                    // Assuming uniform array, use first element's body type
-                                    Type bodyType = currentArray[0].Body.GetType();
-                                    var jsonNode = JsonNode.Parse(value);
+                                    templateExtObj = currArr.GetValue(0) as ExtensionObject;
+                                }
 
-                                    if (jsonNode is JsonArray jsonArray)
+                                for (int i = 0; i < jsonArray.Count; i++)
+                                {
+                                    var itemNode = jsonArray[i];
+                                    object? newItemVal = null;
+
+                                    if (elementType == typeof(ExtensionObject) && templateExtObj != null && templateExtObj.Body != null)
                                     {
-                                        var newArray = new ExtensionObject[jsonArray.Count];
-
-                                        for (int i = 0; i < jsonArray.Count; i++)
+                                        // Special handling for ExtensionObject items
+                                        if (itemNode is JsonObject itemObj)
                                         {
-                                            var itemNode = jsonArray[i];
-                                            if (itemNode is JsonObject itemObj)
-                                            {
-                                                // Clean metadata
-                                                itemObj.Remove("TypeId");
-                                                itemObj.Remove("BinaryEncodingId");
-                                                itemObj.Remove("XmlEncodingId");
-                                                itemObj.Remove("Body");
-                                            }
-
-                                            var bodyObj = System.Text.Json.JsonSerializer.Deserialize(itemNode?.ToJsonString() ?? "{}", bodyType);
-                                            newArray[i] = new ExtensionObject(currentArray[0].TypeId, bodyObj);
+                                            itemObj.Remove("TypeId");
+                                            itemObj.Remove("BinaryEncodingId");
+                                            itemObj.Remove("XmlEncodingId");
+                                            itemObj.Remove("Body");
                                         }
-                                        val = newArray;
+
+                                        var bodyType = templateExtObj.Body.GetType();
+                                        var bodyJson = itemNode?.ToJsonString() ?? "{}";
+                                        var newBody = System.Text.Json.JsonSerializer.Deserialize(bodyJson, bodyType);
+                                        newItemVal = new ExtensionObject(templateExtObj.TypeId, newBody);
                                     }
                                     else
                                     {
-                                        // Not a JSON Array?
-                                        val = System.Text.Json.JsonSerializer.Deserialize(value, targetType);
+                                        // Standard handling for primitives (byte, int, string)
+                                        var itemJson = itemNode?.ToJsonString();
+                                        if (itemJson != null)
+                                        {
+                                            // Works for Byte ("12"->12), Int, String ("foo"->foo), etc.
+                                            newItemVal = System.Text.Json.JsonSerializer.Deserialize(itemJson, elementType);
+                                        }
                                     }
+
+                                    newArray.SetValue(newItemVal, i);
                                 }
-                                else
-                                {
-                                    // Fallback if empty or unknown structure
-                                    val = System.Text.Json.JsonSerializer.Deserialize(value, targetType);
-                                }
+                                val = newArray;
                             }
-                            catch (Exception ex)
+                            else
                             {
-                                throw new Exception($"Failed to parse ExtensionObject Array: {ex.Message}");
-                            }
-                        }
-                        else
-                        {
-                            try
-                            {
-                                // Standard Array
-                                // Arrays need JSON deserialization -> targetType should be the array type (e.g. Int32[])
+                                // Not a JSON Array? Try standard deserialization fallback
                                 val = System.Text.Json.JsonSerializer.Deserialize(value, targetType);
                             }
-                            catch (Exception ex)
-                            {
-                                throw new Exception($"Failed to parse array input: {ex.Message}");
-                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            throw new Exception($"Failed to parse Array input: {ex.Message}");
                         }
                     }
                     // Handle ExtensionObject (Scalar)
